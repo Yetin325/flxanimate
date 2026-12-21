@@ -67,7 +67,10 @@ class FlxAnimate extends FlxSprite
 	var _pivot:FlxFrame;
 	var _indicator:FlxFrame;
 
-	var renderer:FlxAnimateFilterRenderer = new FlxAnimateFilterRenderer();
+	var renderer:FlxAnimateFilterRenderer;
+
+	var _colorPool:Array<ColorTransform> = [];
+	var _colorDepth:Int = 0;
 
 	var filterCamera:FlxCamera;
 
@@ -275,7 +278,7 @@ class FlxAnimate extends FlxSprite
 		{
 			if (instance.symbol._renderDirty)
 			{
-				if (filterCamera == null)
+				if (instance.symbol._filterCamera == null)
 					instance.symbol._filterCamera = new FlxCamera(0,0,0,0,1);
 
 				instance.symbol._filterMatrix.copyFrom(instance.symbol.cacheAsBitmapMatrix);
@@ -283,6 +286,8 @@ class FlxAnimate extends FlxSprite
 				parseElement(instance, instance.symbol._filterMatrix, new ColorTransform(), {instance: instance}, [instance.symbol._filterCamera]);
 
 
+				if (renderer == null)
+					renderer = new FlxAnimateFilterRenderer();
 				@:privateAccess
 				renderFilter(instance.symbol, instance.symbol.filters, renderer);
 				instance.symbol._renderDirty = false;
@@ -343,14 +348,30 @@ class FlxAnimate extends FlxSprite
 
 				if (frame == null) continue;
 
-				var toBitmap = frame.filters != null || layer.type.getName() == "Clipped";
+				var toBitmap = frame.filters != null || layer.type.match(Clipped(_));
 
 				if (skipFilters)
 					toBitmap = false;
-				var coloreffect = new ColorTransform();
-				coloreffect.__copyFrom(colorEffect);
+
+				var coloreffect:ColorTransform;
+				var usedScratchColor = false;
 				if (frame.colorEffect != null)
+				{
+					var depth = _colorDepth++;
+					coloreffect = _colorPool[depth];
+					if (coloreffect == null)
+					{
+						coloreffect = new ColorTransform();
+						_colorPool[depth] = coloreffect;
+					}
+					coloreffect.__copyFrom(colorEffect);
 					coloreffect.concat(frame.colorEffect.__create());
+					usedScratchColor = true;
+				}
+				else
+				{
+					coloreffect = colorEffect;
+				}
 				
 				if (toBitmap)
 				{
@@ -361,6 +382,7 @@ class FlxAnimate extends FlxSprite
 						mat.concat(matrix);
 
 						drawLimb(layer._filterFrame, mat, coloreffect, filterin, cameras);
+						if (usedScratchColor) _colorDepth--;
 						continue;
 					}
 					else if (layer._filterCamera == null)
@@ -373,6 +395,8 @@ class FlxAnimate extends FlxSprite
 				{
 					layer._filterMatrix.identity();
 
+					if (renderer == null)
+						renderer = new FlxAnimateFilterRenderer();
 					renderFilter(layer, frame.filters, renderer, (layer._clipper != null) ? layer._clipper._filterCamera : null);
 
 					frame._renderDirty = false;
@@ -383,6 +407,8 @@ class FlxAnimate extends FlxSprite
 
 					drawLimb(layer._filterFrame, mat, coloreffect, filterin, cameras);
 				}
+
+				if (usedScratchColor) _colorDepth--;
 			}
 		}
 	}
@@ -621,11 +647,24 @@ class FlxAnimate extends FlxSprite
 
 		rect.__transform(rect, m);
 
-		_point.copyFromFlash(rect.topLeft);
+		_point.set(rect.x, rect.y);
 
 		//if ([_indicator, _pivot].indexOf(limb) == -1)
 		if (_indicator != limb && _pivot != limb)
-			_flashRect = _flashRect.union(rect);
+		{
+			if (_flashRect.width == 0 || _flashRect.height == 0)
+			{
+				_flashRect.copyFrom(rect);
+			}
+			else if (rect.width > 0 && rect.height > 0)
+			{
+				var minX = _flashRect.x < rect.x ? _flashRect.x : rect.x;
+				var minY = _flashRect.y < rect.y ? _flashRect.y : rect.y;
+				var maxX = (_flashRect.x + _flashRect.width) > (rect.x + rect.width) ? (_flashRect.x + _flashRect.width) : (rect.x + rect.width);
+				var maxY = (_flashRect.y + _flashRect.height) > (rect.y + rect.height) ? (_flashRect.y + _flashRect.height) : (rect.y + rect.height);
+				_flashRect.setTo(minX, minY, maxX - minX, maxY - minY);
+			}
+		}
 
 		return Camera.containsPoint(_point, rect.width, rect.height);
 	}
@@ -635,6 +674,14 @@ class FlxAnimate extends FlxSprite
 		if (anim != null)
 			anim.destroy();
 		anim = null;
+
+		if (rect != null)
+		{
+			Rectangle.__pool.release(rect);
+			rect = null;
+		}
+		_colorPool = null;
+		renderer = null;
 
 		// #if FLX_SOUND_SYSTEM
 		// if (audio != null)
